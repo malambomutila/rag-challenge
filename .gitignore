@@ -177,3 +177,5 @@ cython_debug/
 
 
 vector_db/
+
+.env
