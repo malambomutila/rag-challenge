@@ -5,6 +5,8 @@ from dotenv import load_dotenv
 
 from evaluation.eval import evaluate_all_retrieval, evaluate_all_answers
 
+from evaluation.results_log import save_run, load_runs_df
+
 load_dotenv(override=True)
 
 # Color coding thresholds - Retrieval
@@ -119,8 +121,11 @@ def run_retrieval_evaluation(progress=gr.Progress()):
         category_data.append({"Category": category, "Average MRR": avg_cat_mrr})
 
     df = pd.DataFrame(category_data)
+    
+    retrieval_scores = {"mrr": avg_mrr, "ndcg": avg_ndcg, "keyword_coverage": avg_coverage}
+    
+    return final_html, df, retrieval_scores
 
-    return final_html, df
 
 
 def run_answer_evaluation(progress=gr.Progress()):
@@ -167,7 +172,9 @@ def run_answer_evaluation(progress=gr.Progress()):
 
     df = pd.DataFrame(category_data)
 
-    return final_html, df
+    answer_scores = {"accuracy": avg_accuracy, "completeness": avg_completeness, "relevance": avg_relevance}
+
+    return final_html, df, answer_scores
 
 
 def main():
@@ -177,6 +184,10 @@ def main():
     with gr.Blocks(title="RAG Evaluation Dashboard", theme=theme) as app:
         gr.Markdown("# 📊 RAG Evaluation Dashboard")
         gr.Markdown("Evaluate retrieval and answer quality for the Insurellm RAG system")
+
+        # State to hold current run scores between button clicks
+        retrieval_state = gr.State({})
+        answer_state = gr.State({})
 
         # RETRIEVAL SECTION
         gr.Markdown("## 🔍 Retrieval Evaluation")
@@ -218,16 +229,51 @@ def main():
                     height=400,
                 )
 
-        # Wire up the evaluations
+        # SAVE SECTION
+        gr.Markdown("## 💾 Save Run")
+        with gr.Row():
+            run_name_input = gr.Textbox(
+                label="Run Name / Description",
+                placeholder="e.g. Baseline k=3, HyDE + reranker k=10 ...",
+                scale=4,
+            )
+            save_button = gr.Button("Save This Run", variant="secondary", scale=1)
+        save_status = gr.Markdown("")
+
+        # HISTORY SECTION
+        with gr.Accordion("📈 Results History", open=False):
+            history_table = gr.DataFrame(
+                value=load_runs_df,
+                label="All Saved Runs",
+                wrap=True,
+            )
+            refresh_btn = gr.Button("🔄 Refresh Table")
+
+        # Wire up the evaluations (now capture scores into state)
         retrieval_button.click(
             fn=run_retrieval_evaluation,
-            outputs=[retrieval_metrics, retrieval_chart],
+            outputs=[retrieval_metrics, retrieval_chart, retrieval_state],
         )
 
         answer_button.click(
             fn=run_answer_evaluation,
-            outputs=[answer_metrics, answer_chart],
+            outputs=[answer_metrics, answer_chart, answer_state],
         )
+
+        # Wire up save
+        def save_current_run(run_name, r_scores, a_scores):
+            if not r_scores and not a_scores:
+                return load_runs_df(), "⚠️ Run both evaluations first before saving."
+            save_run(run_name.strip() or "unnamed", r_scores, a_scores)
+            return load_runs_df(), f"✅ Run **'{run_name.strip() or 'unnamed'}'** saved!"
+
+        save_button.click(
+            fn=save_current_run,
+            inputs=[run_name_input, retrieval_state, answer_state],
+            outputs=[history_table, save_status],
+        )
+
+        refresh_btn.click(fn=load_runs_df, outputs=history_table)
 
     app.launch(inbrowser=True)
 
